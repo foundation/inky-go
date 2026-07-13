@@ -54,6 +54,12 @@ func TransformWithColumns(html string, columns uint32) string
 // Transform and inline CSS from <style> blocks.
 func TransformInline(html string) string
 
+// Transform with MiniJinja data merge, then inline CSS.
+func TransformWithData(html, dataJSON string) string
+
+// Transform using hybrid output mode (div + MSO ghost tables).
+func TransformHybrid(html string) string
+
 // Migrate v1 syntax to v2.
 func Migrate(html string) string
 
@@ -62,6 +68,13 @@ func MigrateWithDetails(html string) (*MigrationResult, error)
 
 // Validate a template and return diagnostics.
 func Validate(html string) ([]Diagnostic, error)
+
+// Convert HTML to plain text for multipart email.
+func ToPlainText(html string) string
+
+// Run the full build pipeline (layouts, includes, data merge, framework
+// SCSS, transform, CSS inlining) — identical to `inky build`.
+func Build(html, basePath string, options *BuildOptions) (BuildResult, error)
 
 // Get the engine version.
 func Version() string

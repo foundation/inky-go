@@ -1,6 +1,9 @@
 package inky
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -228,5 +231,62 @@ func TestTransformSocial(t *testing.T) {
 	}
 	if !strings.Contains(result, "social-link facebook") {
 		t.Errorf("expected social-link facebook, got: %s", result)
+	}
+}
+
+func TestTransformWithData(t *testing.T) {
+	out := TransformWithData("<p>Hi {{ name }}</p>", `{"name": "Joe"}`)
+	if !strings.Contains(out, "Hi Joe") {
+		t.Fatalf("data merge failed: %s", out)
+	}
+}
+
+func TestToPlainText(t *testing.T) {
+	out := ToPlainText("<p>Hello world</p>")
+	if !strings.Contains(out, "Hello world") {
+		t.Fatalf("plain text failed: %s", out)
+	}
+}
+
+func TestBuildBasic(t *testing.T) {
+	f := false
+	res, err := Build(`<button href="https://x.dev">Go</button>`, "", &BuildOptions{
+		FrameworkCSS: &f, InlineCSS: &f,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.HTML, `class="button"`) {
+		t.Fatalf("missing button class: %s", res.HTML)
+	}
+	if len(res.Warnings) != 0 || res.Text != "" {
+		t.Fatalf("unexpected warnings/text: %+v", res)
+	}
+}
+
+func TestBuildLayoutAndError(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "layout.html"), []byte("<html><body><yield /></body></html>"), 0o644)
+	f := false
+	res, err := Build(`<layout src="layout.html"><p>inner</p></layout>`, dir, &BuildOptions{
+		FrameworkCSS: &f, InlineCSS: &f,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.HTML, "<p>inner</p>") {
+		t.Fatalf("layout not applied: %s", res.HTML)
+	}
+
+	_, err = Build(`<layout src="nope.html"><p>x</p></layout>`, dir, &BuildOptions{FrameworkCSS: &f})
+	if err == nil {
+		t.Fatal("expected error for missing layout")
+	}
+	var be *BuildError
+	if !errors.As(err, &be) {
+		t.Fatalf("expected BuildError, got %T: %v", err, err)
+	}
+	if !strings.HasPrefix(be.Error(), "Failed to load layout 'nope.html'") {
+		t.Fatalf("wrong message: %v", be)
 	}
 }
