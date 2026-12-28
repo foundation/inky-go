@@ -18,6 +18,9 @@ extern char* inky_transform_hybrid(const char* input);
 extern char* inky_migrate(const char* input);
 extern char* inky_migrate_with_details(const char* input);
 extern char* inky_validate(const char* input);
+extern char* inky_validate_with_options(const char* input, const char* options_json);
+extern char* inky_components();
+extern char* inky_rules();
 extern char* inky_to_plain_text(const char* input);
 extern char* inky_build(const char* input, const char* base_path, const char* options_json);
 extern char* inky_version();
@@ -26,6 +29,7 @@ extern void inky_free(char* ptr);
 import "C"
 import (
 	"encoding/json"
+	"errors"
 	"unsafe"
 )
 
@@ -111,9 +115,12 @@ func Migrate(html string) string {
 }
 
 // MigrationResult contains the migrated HTML and a list of changes made.
+// Notes are things to check by hand, such as a plain <blockquote> that v2
+// now treats as a component.
 type MigrationResult struct {
 	HTML    string   `json:"html"`
 	Changes []string `json:"changes"`
+	Notes   []string `json:"notes"`
 }
 
 // MigrateWithDetails converts v1 syntax and returns detailed results.
@@ -131,11 +138,18 @@ func MigrateWithDetails(html string) (*MigrationResult, error) {
 	return &result, nil
 }
 
-// Diagnostic represents a single validation finding.
+// Diagnostic represents a single validation finding. Line and Column are
+// counted from 1 and say where the element starts in the template; they are
+// 0 for a finding about the whole email. Element is the opening tag as
+// written, and Fix says how to correct the finding. Both can be empty.
 type Diagnostic struct {
 	Severity string `json:"severity"`
 	Rule     string `json:"rule"`
 	Message  string `json:"message"`
+	Line     int    `json:"line,omitempty"`
+	Column   int    `json:"column,omitempty"`
+	Element  string `json:"element,omitempty"`
+	Fix      string `json:"fix,omitempty"`
 }
 
 // Validate checks an Inky template and returns diagnostics.
@@ -144,6 +158,9 @@ func Validate(html string) ([]Diagnostic, error) {
 	defer C.free(unsafe.Pointer(cInput))
 
 	cResult := C.inky_validate(cInput)
+	if cResult == nil {
+		return nil, errors.New("inky native call failed (null result)")
+	}
 	defer C.inky_free(cResult)
 
 	var diags []Diagnostic
@@ -151,6 +168,115 @@ func Validate(html string) ([]Diagnostic, error) {
 		return nil, err
 	}
 	return diags, nil
+}
+
+// ValidateOptions controls ValidateWithOptions.
+type ValidateOptions struct {
+	// Disable lists rule ids to turn off. See Rules for the ids.
+	Disable []string `json:"disable,omitempty"`
+	// Fragment says the template is a part of an email: the rules for a
+	// whole email (a container, a preheader, an unsubscribe link) are skipped.
+	Fragment bool `json:"fragment,omitempty"`
+	// Columns is the number of grid columns. 0 means 12.
+	Columns uint32 `json:"columns,omitempty"`
+}
+
+// ValidateWithOptions checks an Inky template with rules turned off, as a
+// part of an email, or for another grid. A nil options value is the same
+// as Validate. An option that is not valid, such as an unknown rule id, is
+// an error: a misspelled id must not leave a rule on.
+func ValidateWithOptions(html string, options *ValidateOptions) ([]Diagnostic, error) {
+	optsJSON := []byte("{}")
+	if options != nil {
+		var err error
+		if optsJSON, err = json.Marshal(options); err != nil {
+			return nil, err
+		}
+	}
+
+	cInput := C.CString(html)
+	defer C.free(unsafe.Pointer(cInput))
+	cOpts := C.CString(string(optsJSON))
+	defer C.free(unsafe.Pointer(cOpts))
+
+	cResult := C.inky_validate_with_options(cInput, cOpts)
+	if cResult == nil {
+		return nil, errors.New("inky native call failed (null result)")
+	}
+	defer C.inky_free(cResult)
+
+	var env struct {
+		OK          bool         `json:"ok"`
+		Error       string       `json:"error"`
+		Diagnostics []Diagnostic `json:"diagnostics"`
+	}
+	if err := json.Unmarshal([]byte(C.GoString(cResult)), &env); err != nil {
+		return nil, err
+	}
+	if !env.OK {
+		return nil, errors.New(env.Error)
+	}
+	return env.Diagnostics, nil
+}
+
+// ComponentAttribute is one attribute a component reads.
+type ComponentAttribute struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// ComponentInfo describes one Inky component. Since is "v1" or "v2".
+// HTMLElement is true when the tag is also a standard HTML element, such as
+// <button> or <blockquote>: wrap it in <raw> to keep it as plain HTML.
+type ComponentInfo struct {
+	Tag         string               `json:"tag"`
+	Summary     string               `json:"summary"`
+	Since       string               `json:"since"`
+	Aliases     []string             `json:"aliases"`
+	HTMLElement bool                 `json:"html_element"`
+	Attributes  []ComponentAttribute `json:"attributes"`
+	Example     string               `json:"example"`
+}
+
+// Components returns every Inky component with its attributes and an example.
+func Components() ([]ComponentInfo, error) {
+	cResult := C.inky_components()
+	if cResult == nil {
+		return nil, errors.New("inky native call failed (null result)")
+	}
+	defer C.inky_free(cResult)
+
+	var list []ComponentInfo
+	if err := json.Unmarshal([]byte(C.GoString(cResult)), &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// RuleInfo describes one validation rule. Stage is "source" or "output".
+// WholeEmail is true for a rule that is skipped for a fragment.
+type RuleInfo struct {
+	ID         string `json:"id"`
+	Severity   string `json:"severity"`
+	Stage      string `json:"stage"`
+	Summary    string `json:"summary"`
+	Fix        string `json:"fix"`
+	WholeEmail bool   `json:"whole_email"`
+}
+
+// Rules returns every validation rule with its summary and its fix.
+func Rules() ([]RuleInfo, error) {
+	cResult := C.inky_rules()
+	if cResult == nil {
+		return nil, errors.New("inky native call failed (null result)")
+	}
+	defer C.inky_free(cResult)
+
+	var list []RuleInfo
+	if err := json.Unmarshal([]byte(C.GoString(cResult)), &list); err != nil {
+		return nil, err
+	}
+	return list, nil
 }
 
 // Version returns the Inky engine version string.
@@ -161,25 +287,69 @@ func Version() string {
 	return C.GoString(cResult)
 }
 
+// Which part of the framework stylesheet a build adds.
+const (
+	// FrameworkCSSFull is the whole stylesheet (the default).
+	FrameworkCSSFull = "full"
+	// FrameworkCSSComponents is the grid and the components, without the
+	// page and typography rules. Use it for a part of an email that
+	// another layout wraps.
+	FrameworkCSSComponents = "components"
+	// FrameworkCSSNone adds no stylesheet.
+	FrameworkCSSNone = "none"
+)
+
 // BuildOptions controls the behavior of Build. Pointer-bool fields
 // (InlineCSS, FrameworkCSS) are tri-state: nil means "use the engine
 // default" (true); a pointer to false disables the feature.
 type BuildOptions struct {
-	InlineCSS          *bool  `json:"inline_css,omitempty"`
-	FrameworkCSS       *bool  `json:"framework_css,omitempty"`
+	InlineCSS    *bool `json:"inline_css,omitempty"`
+	FrameworkCSS *bool `json:"framework_css,omitempty"`
+	// FrameworkCSSMode is FrameworkCSSFull, FrameworkCSSComponents or
+	// FrameworkCSSNone. When it is set, FrameworkCSS is not used.
+	FrameworkCSSMode string `json:"-"`
+	// Variables are theme values for the stylesheet, by name without the $,
+	// such as "primary-color": "#F97318". A value must be one plain CSS value.
+	Variables map[string]string `json:"variables,omitempty"`
+	// Fragment gives output with no <html>, <head> or <body>.
+	Fragment           bool   `json:"fragment,omitempty"`
 	ComponentsDir      string `json:"components_dir,omitempty"`
 	Columns            uint32 `json:"columns,omitempty"`
 	Hybrid             bool   `json:"hybrid,omitempty"`
 	BulletproofButtons bool   `json:"bulletproof_buttons,omitempty"`
 	PlainText          bool   `json:"plain_text,omitempty"`
-	Data               any    `json:"data,omitempty"`
+	// Data is merged into the template. A value is escaped for HTML; a
+	// template marks HTML it trusts with the safe filter.
+	Data any `json:"data,omitempty"`
 }
 
-// BuildResult is the successful output of Build.
+// MarshalJSON writes the options as the engine reads them: framework_css is
+// a mode name when FrameworkCSSMode is set, and true or false otherwise.
+func (o BuildOptions) MarshalJSON() ([]byte, error) {
+	type plain BuildOptions
+	if o.FrameworkCSSMode == "" {
+		return json.Marshal(plain(o))
+	}
+	return json.Marshal(struct {
+		plain
+		Mode string `json:"framework_css"`
+	}{plain(o), o.FrameworkCSSMode})
+}
+
+// ComponentUse is one component a template uses, with how many times.
+type ComponentUse struct {
+	Tag         string `json:"tag"`
+	Count       int    `json:"count"`
+	HTMLElement bool   `json:"html_element"`
+}
+
+// BuildResult is the successful output of Build. Components lists the
+// Inky components the template uses, in the order they first appear.
 type BuildResult struct {
-	HTML     string
-	Text     string
-	Warnings []string
+	HTML       string
+	Text       string
+	Warnings   []string
+	Components []ComponentUse
 }
 
 // BuildError is a pipeline build failure; Warnings holds the non-fatal
@@ -192,11 +362,12 @@ type BuildError struct {
 func (e *BuildError) Error() string { return e.Message }
 
 type buildEnvelope struct {
-	OK       bool     `json:"ok"`
-	HTML     string   `json:"html"`
-	Text     string   `json:"text"`
-	Error    string   `json:"error"`
-	Warnings []string `json:"warnings"`
+	OK         bool           `json:"ok"`
+	HTML       string         `json:"html"`
+	Text       string         `json:"text"`
+	Error      string         `json:"error"`
+	Warnings   []string       `json:"warnings"`
+	Components []ComponentUse `json:"components"`
 }
 
 // Build runs the full build pipeline (layouts, includes, data merge,
@@ -234,5 +405,5 @@ func Build(html, basePath string, options *BuildOptions) (BuildResult, error) {
 	if !env.OK {
 		return BuildResult{}, &BuildError{Message: env.Error, Warnings: env.Warnings}
 	}
-	return BuildResult{HTML: env.HTML, Text: env.Text, Warnings: env.Warnings}, nil
+	return BuildResult{HTML: env.HTML, Text: env.Text, Warnings: env.Warnings, Components: env.Components}, nil
 }

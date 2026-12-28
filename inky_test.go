@@ -290,3 +290,210 @@ func TestBuildLayoutAndError(t *testing.T) {
 		t.Fatalf("wrong message: %v", be)
 	}
 }
+
+// --- Diagnostics, validate options, reference lists ---
+
+func TestDiagnosticHasPositionAndFix(t *testing.T) {
+	diags, err := ValidateWithOptions("<container>\n  <calout>Hi</calout>\n</container>", &ValidateOptions{Fragment: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *Diagnostic
+	for i := range diags {
+		if diags[i].Rule == "unknown-tag" {
+			found = &diags[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected unknown-tag, got %+v", diags)
+	}
+	if found.Line != 2 || found.Column != 3 {
+		t.Errorf("expected 2:3, got %d:%d", found.Line, found.Column)
+	}
+	if found.Element != "<calout>" {
+		t.Errorf("element: %q", found.Element)
+	}
+	if !strings.Contains(found.Fix, "<callout>") {
+		t.Errorf("fix: %q", found.Fix)
+	}
+}
+
+func TestValidateStillReturnsPositions(t *testing.T) {
+	diags, err := Validate(`<button>No href</button>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range diags {
+		if d.Rule == "button-no-href" && d.Line != 1 {
+			t.Errorf("expected line 1, got %d", d.Line)
+		}
+	}
+}
+
+func TestValidateWithOptions(t *testing.T) {
+	html := `<callout>Your order has shipped.</callout>`
+	whole, err := ValidateWithOptions(html, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasRule(whole, "missing-container") {
+		t.Errorf("expected missing-container for a whole email: %+v", whole)
+	}
+
+	part, err := ValidateWithOptions(html, &ValidateOptions{Fragment: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(part) != 0 {
+		t.Errorf("a fragment has no whole-email findings: %+v", part)
+	}
+
+	off, err := ValidateWithOptions(html, &ValidateOptions{Disable: []string{"missing-container"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasRule(off, "missing-container") {
+		t.Errorf("disabled rule was reported: %+v", off)
+	}
+
+	wide, err := ValidateWithOptions(`<row><column lg="14">x</column></row>`, &ValidateOptions{Fragment: true, Columns: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasRule(wide, "column-size") {
+		t.Errorf("14 fits a 16-column grid: %+v", wide)
+	}
+}
+
+func TestValidateWithOptionsUnknownRule(t *testing.T) {
+	_, err := ValidateWithOptions("<p>x</p>", &ValidateOptions{Disable: []string{"nope"}})
+	if err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Fatalf("expected an error that names the rule, got %v", err)
+	}
+}
+
+func hasRule(diags []Diagnostic, rule string) bool {
+	for _, d := range diags {
+		if d.Rule == rule {
+			return true
+		}
+	}
+	return false
+}
+
+func TestComponents(t *testing.T) {
+	list, err := Components()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var button, preheader *ComponentInfo
+	for i := range list {
+		switch list[i].Tag {
+		case "button":
+			button = &list[i]
+		case "preheader":
+			preheader = &list[i]
+		}
+	}
+	if button == nil || preheader == nil {
+		t.Fatalf("button or preheader missing from %d components", len(list))
+	}
+	if !button.HTMLElement || button.Since != "v1" || button.Example == "" || button.Summary == "" {
+		t.Errorf("button: %+v", button)
+	}
+	if len(button.Attributes) == 0 || button.Attributes[0].Name != "href" || button.Attributes[0].Description == "" {
+		t.Errorf("button attributes: %+v", button.Attributes)
+	}
+	if len(preheader.Aliases) != 1 || preheader.Aliases[0] != "preview" {
+		t.Errorf("preheader aliases: %+v", preheader.Aliases)
+	}
+}
+
+func TestRules(t *testing.T) {
+	list, err := Rules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unsubscribe *RuleInfo
+	for i := range list {
+		if list[i].ID == "spam-missing-unsubscribe" {
+			unsubscribe = &list[i]
+		}
+	}
+	if unsubscribe == nil {
+		t.Fatalf("spam-missing-unsubscribe missing from %d rules", len(list))
+	}
+	if !unsubscribe.WholeEmail || unsubscribe.Severity != "warning" || unsubscribe.Summary == "" || unsubscribe.Stage == "" {
+		t.Errorf("rule: %+v", unsubscribe)
+	}
+}
+
+func TestMigrateWithDetailsNotes(t *testing.T) {
+	result, err := MigrateWithDetails(`<columns large="6"><blockquote>Q</blockquote></columns>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Notes) != 1 || !strings.Contains(result.Notes[0], "<blockquote>") {
+		t.Errorf("notes: %+v", result.Notes)
+	}
+}
+
+// --- Build: fragment, component styles, theme variables ---
+
+func TestBuildFragmentWithComponentStylesAndVariables(t *testing.T) {
+	res, err := Build(`<button href="https://x.dev">Go</button><callout>Hi</callout><callout>Again</callout>`, "", &BuildOptions{
+		Fragment:         true,
+		FrameworkCSSMode: FrameworkCSSComponents,
+		Variables:        map[string]string{"primary-color": "#F97318"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.HTML, "<body") || strings.Contains(res.HTML, "<html") {
+		t.Errorf("a fragment has no page: %s", res.HTML)
+	}
+	if !strings.Contains(strings.ToLower(res.HTML), "#f97318") {
+		t.Errorf("theme color missing: %s", res.HTML)
+	}
+	if len(res.Components) != 2 || res.Components[0].Tag != "button" || !res.Components[0].HTMLElement ||
+		res.Components[1].Tag != "callout" || res.Components[1].Count != 2 {
+		t.Errorf("components: %+v", res.Components)
+	}
+}
+
+func TestBuildFrameworkCSSModeNone(t *testing.T) {
+	res, err := Build(`<button href="https://x.dev">Go</button>`, "", &BuildOptions{
+		Fragment:         true,
+		FrameworkCSSMode: FrameworkCSSNone,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.HTML, "style=") {
+		t.Errorf("no stylesheet, so nothing to inline: %s", res.HTML)
+	}
+}
+
+func TestBuildRefusesAVariableThatIsNotPlain(t *testing.T) {
+	_, err := Build(`<p>x</p>`, "", &BuildOptions{
+		Variables: map[string]string{"primary-color": "red; @import 'x'"},
+	})
+	var be *BuildError
+	if !errors.As(err, &be) || !strings.Contains(be.Error(), "primary-color") {
+		t.Fatalf("expected a BuildError that names the variable, got %v", err)
+	}
+}
+
+func TestBuildEscapesMergeData(t *testing.T) {
+	f := false
+	res, err := Build(`<p>{{ name }}</p><div>{{ body | safe }}</div>`, "", &BuildOptions{
+		Fragment: true, FrameworkCSS: &f, InlineCSS: &f,
+		Data: map[string]any{"name": "Ada <b>L</b>", "body": "<i>ok</i>"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.HTML, "Ada &lt;b&gt;L&lt;/b&gt;") || !strings.Contains(res.HTML, "<i>ok</i>") {
+		t.Errorf("escaping: %s", res.HTML)
+	}
+}
