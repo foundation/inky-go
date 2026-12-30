@@ -24,14 +24,28 @@ extern char* inky_rules();
 extern char* inky_to_plain_text(const char* input);
 extern char* inky_build(const char* input, const char* base_path, const char* options_json);
 extern char* inky_version();
+extern char* inky_last_error();
 extern void inky_free(char* ptr);
 */
 import "C"
 import (
 	"encoding/json"
 	"errors"
+	"runtime"
 	"unsafe"
 )
+
+// lastError is the reason the library gives for the call that just returned
+// no result. The library keeps the reason for each OS thread, so the caller
+// must hold runtime.LockOSThread from before its call until this returns.
+func lastError() error {
+	cReason := C.inky_last_error()
+	if cReason == nil {
+		return errors.New("inky: the native call gave no result")
+	}
+	defer C.inky_free(cReason)
+	return errors.New(C.GoString(cReason))
+}
 
 // Transform converts Inky HTML into email-safe table markup.
 func Transform(html string) string {
@@ -68,16 +82,28 @@ func TransformInline(html string) string {
 
 // TransformWithData merges JSON data into the template before converting
 // Inky HTML into email-safe table markup.
-func TransformWithData(html, dataJSON string) string {
+//
+// It returns an error, and no HTML, when dataJSON is not valid JSON or the
+// template cannot be parsed or rendered. The error says why. An email with
+// its blanks not filled in is never returned as the result.
+func TransformWithData(html, dataJSON string) (string, error) {
 	cInput := C.CString(html)
 	defer C.free(unsafe.Pointer(cInput))
 	cData := C.CString(dataJSON)
 	defer C.free(unsafe.Pointer(cData))
 
+	// The reason of a failure is kept for the OS thread of the call. Stay
+	// on that thread until the reason has been read.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	cResult := C.inky_transform_with_data(cInput, cData)
+	if cResult == nil {
+		return "", lastError()
+	}
 	defer C.inky_free(cResult)
 
-	return C.GoString(cResult)
+	return C.GoString(cResult), nil
 }
 
 // TransformHybrid converts Inky HTML using hybrid output mode (div + MSO

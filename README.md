@@ -55,7 +55,7 @@ func TransformWithColumns(html string, columns uint32) string
 func TransformInline(html string) string
 
 // Transform with MiniJinja data merge, then inline CSS.
-func TransformWithData(html, dataJSON string) string
+func TransformWithData(html, dataJSON string) (string, error)
 
 // Transform using hybrid output mode (div + MSO ghost tables).
 func TransformHybrid(html string) string

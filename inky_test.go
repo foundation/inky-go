@@ -2,6 +2,7 @@ package inky
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -235,9 +236,62 @@ func TestTransformSocial(t *testing.T) {
 }
 
 func TestTransformWithData(t *testing.T) {
-	out := TransformWithData("<p>Hi {{ name }}</p>", `{"name": "Joe"}`)
+	out, err := TransformWithData("<p>Hi {{ name }}</p>", `{"name": "Joe"}`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if !strings.Contains(out, "Hi Joe") {
 		t.Fatalf("data merge failed: %s", out)
+	}
+}
+
+// An email with its blanks not filled in must not come back as if it were
+// finished: a failed merge is an error, and the error says why.
+func TestTransformWithDataErrors(t *testing.T) {
+	cases := []struct{ name, html, data, reason string }{
+		{"data that is not JSON", "<p>Hi {{ name }}</p>", "{not json", "Invalid data JSON:"},
+		{"a template that does not parse", "<p>{% if %}</p>", "{}", "Template parse error:"},
+	}
+	for _, c := range cases {
+		out, err := TransformWithData(c.html, c.data)
+		if err == nil {
+			t.Fatalf("%s: expected an error, got %q", c.name, out)
+		}
+		if out != "" {
+			t.Fatalf("%s: expected no result, got %q", c.name, out)
+		}
+		if !strings.HasPrefix(err.Error(), c.reason) {
+			t.Fatalf("%s: wrong reason: %v", c.name, err)
+		}
+	}
+}
+
+// The reason is kept for each thread, so many goroutines that fail at once
+// must each get their own.
+func TestTransformWithDataErrorsInParallel(t *testing.T) {
+	done := make(chan error, 64)
+	for i := 0; i < 64; i++ {
+		go func(i int) {
+			if i%2 == 0 {
+				_, err := TransformWithData("<p>x</p>", "{not json")
+				if err == nil || !strings.HasPrefix(err.Error(), "Invalid data JSON:") {
+					done <- fmt.Errorf("goroutine %d: wrong error: %v", i, err)
+					return
+				}
+			} else {
+				out, err := TransformWithData("<p>Hi {{ n }}</p>", `{"n": "Ada"}`)
+				if err != nil || !strings.Contains(out, "Hi Ada") {
+					done <- fmt.Errorf("goroutine %d: %q, %v", i, out, err)
+					return
+				}
+			}
+			done <- nil
+		}(i)
+	}
+	for i := 0; i < 64; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
