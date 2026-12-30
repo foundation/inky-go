@@ -21,6 +21,7 @@ extern char* inky_validate(const char* input);
 extern char* inky_validate_with_options(const char* input, const char* options_json);
 extern char* inky_components();
 extern char* inky_rules();
+extern char* inky_variables();
 extern char* inky_to_plain_text(const char* input);
 extern char* inky_build(const char* input, const char* base_path, const char* options_json);
 extern char* inky_version();
@@ -290,6 +291,32 @@ type RuleInfo struct {
 	WholeEmail bool   `json:"whole_email"`
 }
 
+// VariableInfo is one variable of the stylesheet. Default is a value, or an
+// expression that names other variables. Group is the part of the
+// stylesheet, such as "Global", "Button" or "Dark mode".
+type VariableInfo struct {
+	Name        string `json:"name"`
+	Default     string `json:"default"`
+	Group       string `json:"group"`
+	Description string `json:"description"`
+}
+
+// Variables returns the variables of the stylesheet that
+// BuildOptions.Variables can set, in the order of the stylesheet.
+func Variables() ([]VariableInfo, error) {
+	cResult := C.inky_variables()
+	if cResult == nil {
+		return nil, errors.New("inky native call failed (null result)")
+	}
+	defer C.inky_free(cResult)
+
+	var list []VariableInfo
+	if err := json.Unmarshal([]byte(C.GoString(cResult)), &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
 // Rules returns every validation rule with its summary and its fix.
 func Rules() ([]RuleInfo, error) {
 	cResult := C.inky_rules()
@@ -344,6 +371,12 @@ type BuildOptions struct {
 	Hybrid             bool   `json:"hybrid,omitempty"`
 	BulletproofButtons bool   `json:"bulletproof_buttons,omitempty"`
 	PlainText          bool   `json:"plain_text,omitempty"`
+	// SeparateCSS takes the <style> blocks out of the HTML and gives their
+	// CSS in BuildResult.CSS.
+	SeparateCSS bool `json:"separate_css,omitempty"`
+	// TrimCSS leaves out the stylesheet rules for classes the email does
+	// not use.
+	TrimCSS bool `json:"trim_css,omitempty"`
 	// Data is merged into the template. A value is escaped for HTML; a
 	// template marks HTML it trusts with the safe filter.
 	Data any `json:"data,omitempty"`
@@ -370,10 +403,12 @@ type ComponentUse struct {
 }
 
 // BuildResult is the successful output of Build. Components lists the
-// Inky components the template uses, in the order they first appear.
+// Inky components the template uses, in the order they first appear. CSS is
+// the CSS that inlining left over, when BuildOptions.SeparateCSS is on.
 type BuildResult struct {
 	HTML       string
 	Text       string
+	CSS        string
 	Warnings   []string
 	Components []ComponentUse
 }
@@ -391,6 +426,7 @@ type buildEnvelope struct {
 	OK         bool           `json:"ok"`
 	HTML       string         `json:"html"`
 	Text       string         `json:"text"`
+	CSS        string         `json:"css"`
 	Error      string         `json:"error"`
 	Warnings   []string       `json:"warnings"`
 	Components []ComponentUse `json:"components"`
@@ -431,5 +467,5 @@ func Build(html, basePath string, options *BuildOptions) (BuildResult, error) {
 	if !env.OK {
 		return BuildResult{}, &BuildError{Message: env.Error, Warnings: env.Warnings}
 	}
-	return BuildResult{HTML: env.HTML, Text: env.Text, Warnings: env.Warnings, Components: env.Components}, nil
+	return BuildResult{HTML: env.HTML, Text: env.Text, CSS: env.CSS, Warnings: env.Warnings, Components: env.Components}, nil
 }

@@ -463,6 +463,68 @@ func TestComponents(t *testing.T) {
 	}
 }
 
+func TestVariables(t *testing.T) {
+	list, err := Variables()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]VariableInfo{}
+	for _, v := range list {
+		byName[v.Name] = v
+	}
+	primary := byName["primary-color"]
+	if primary.Default != "#1a73b5" || primary.Group != "Global" {
+		t.Errorf("primary-color: %+v", primary)
+	}
+	if got := byName["dark-font-color"].Description; got != "The color of text." {
+		t.Errorf("dark-font-color description: %q", got)
+	}
+}
+
+func TestBuildSeparateAndTrimmedCSS(t *testing.T) {
+	badge := `<p>Hello <badge color="#136933">ok</badge></p>`
+	together, err := Build(badge, "", &BuildOptions{Fragment: true, FrameworkCSSMode: FrameworkCSSComponents})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if together.CSS != "" || !strings.Contains(together.HTML, "<style") {
+		t.Errorf("a build keeps its style block unless asked: css %q", together.CSS)
+	}
+	apart, err := Build(badge, "", &BuildOptions{
+		Fragment: true, FrameworkCSSMode: FrameworkCSSComponents, SeparateCSS: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(apart.HTML, "<style") || !strings.Contains(apart.CSS, "@media") {
+		t.Errorf("separate css: html %q css %q", apart.HTML, apart.CSS)
+	}
+	trimmed, err := Build(badge, "", &BuildOptions{
+		Fragment: true, FrameworkCSSMode: FrameworkCSSComponents, SeparateCSS: true, TrimCSS: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A badge has no rule that cannot be inlined.
+	if trimmed.CSS != "" || trimmed.HTML != apart.HTML {
+		t.Errorf("trimmed css: %q", trimmed.CSS)
+	}
+	if len(trimmed.Warnings) != 0 {
+		t.Errorf("warnings: %v", trimmed.Warnings)
+	}
+}
+
+func TestBuildLeavesTheAuthorsOwnTableAlone(t *testing.T) {
+	html := `<callout>Note</callout><table class="details"><tr><td>Total</td></tr></table>`
+	result, err := Build(html, "", &BuildOptions{Fragment: true, FrameworkCSSMode: FrameworkCSSComponents})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.HTML, `<table class="details">`) {
+		t.Errorf("the author's table was styled: %s", result.HTML)
+	}
+}
+
 func TestRules(t *testing.T) {
 	list, err := Rules()
 	if err != nil {

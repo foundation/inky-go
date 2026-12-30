@@ -80,6 +80,9 @@ func Components() ([]ComponentInfo, error)
 // Every validation rule with its summary and its fix.
 func Rules() ([]RuleInfo, error)
 
+// The variables of the stylesheet that BuildOptions.Variables can set.
+func Variables() ([]VariableInfo, error)
+
 // Convert HTML to plain text for multipart email.
 func ToPlainText(html string) string
 
