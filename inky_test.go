@@ -463,6 +463,46 @@ func TestComponents(t *testing.T) {
 	}
 }
 
+// An attribute says what it takes: its default, the words it takes when it
+// takes one of a few, and that it takes a color.
+func TestComponentAttributeValues(t *testing.T) {
+	list, err := Components()
+	if err != nil {
+		t.Fatal(err)
+	}
+	attributes := map[string]ComponentAttribute{}
+	for _, c := range list {
+		if c.Tag == "button" {
+			for _, a := range c.Attributes {
+				attributes[a.Name] = a
+			}
+		}
+	}
+	size := attributes["size"]
+	if size.Default != "md" || strings.Join(size.Values, " ") != "xs sm md lg" || size.Value != "" {
+		t.Errorf("size: %+v", size)
+	}
+	href := attributes["href"]
+	if href.Default != "" || len(href.Values) != 0 || href.Value != "" {
+		t.Errorf("href takes any text: %+v", href)
+	}
+	if bg := attributes["bg-color"]; bg.Value != "color" || bg.Default == "" {
+		t.Errorf("bg-color: %+v", bg)
+	}
+}
+
+// A word that an attribute does not take is a warning that names the word
+// it is closest to.
+func TestValidateUnknownValue(t *testing.T) {
+	diags, err := Validate(`<button href="https://example.com" size="huge">Go</button>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasRule(diags, "unknown-value") {
+		t.Errorf("expected unknown-value, got %+v", diags)
+	}
+}
+
 func TestVariables(t *testing.T) {
 	list, err := Variables()
 	if err != nil {
@@ -473,7 +513,7 @@ func TestVariables(t *testing.T) {
 		byName[v.Name] = v
 	}
 	primary := byName["primary-color"]
-	if primary.Default != "#1a73b5" || primary.Group != "Global" {
+	if primary.Default != "#006bbb" || primary.Group != "Global" {
 		t.Errorf("primary-color: %+v", primary)
 	}
 	if got := byName["dark-font-color"].Description; got != "The color of text." {

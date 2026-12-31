@@ -247,9 +247,19 @@ func ValidateWithOptions(html string, options *ValidateOptions) ([]Diagnostic, e
 }
 
 // ComponentAttribute is one attribute a component reads.
+//
+// Default is the value used when the attribute is left out, or "" when
+// there is none. Values has the words the attribute takes when it takes one
+// of a few, such as "xs", "sm", "md" and "lg"; it is empty for an attribute
+// that takes any text. Value is "color" for an attribute that takes a CSS
+// color, and "" otherwise. The library has Default and Value from
+// 2.0.0-beta.13 and Values from 2.0.0-beta.15.
 type ComponentAttribute struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Name        string   `json:"name"`
+	Default     string   `json:"default"`
+	Description string   `json:"description"`
+	Value       string   `json:"value"`
+	Values      []string `json:"values"`
 }
 
 // ComponentInfo describes one Inky component. Since is "v1" or "v2".

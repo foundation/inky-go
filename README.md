@@ -74,7 +74,9 @@ func Validate(html string) ([]Diagnostic, error)
 // Validate with rules turned off, as a part of an email, or for another grid.
 func ValidateWithOptions(html string, options *ValidateOptions) ([]Diagnostic, error)
 
-// Every component with its attributes and an example.
+// Every component with its attributes and an example. An attribute has its
+// Default, the Values it takes when it takes one of a few words, and
+// Value "color" when it takes a CSS color.
 func Components() ([]ComponentInfo, error)
 
 // Every validation rule with its summary and its fix.
